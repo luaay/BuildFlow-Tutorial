@@ -2,12 +2,11 @@
 ## The First Complete Aggregate Root: Tenant
 
 **Implementation Target:** `BuildFlow-Tutorial`  
-**Reference:** BuildFlow Reference — Part 15: First Complete Aggregate Root  
 **Final Comparison:** `BuildFlow-V3` (Read-Only)
 
 This practical episode brings together the domain building blocks developed in previous episodes to implement the first complete Aggregate Root in the Identity module: `Tenant`.
 
-The supplied Reference 15 is the primary source for this implementation. `BuildFlow-V3` is the final implementation reference and must never be modified.
+`BuildFlow-V3` is the final implementation and must never be modified.
 
 ---
 
@@ -63,7 +62,7 @@ src/SharedKernel/Domain/
 
 The corresponding implementations exist in BuildFlow-V3.
 
-Do not proceed with the Tenant implementation until these previous building blocks have been restored in BuildFlow-Tutorial according to their original reference episodes and verified against BuildFlow-V3.
+Do not proceed with the Tenant implementation until these previous building blocks have been restored in BuildFlow-Tutorial according to their previous episodes and verified against BuildFlow-V3.
 
 Do not modify BuildFlow-V3.
 
@@ -520,9 +519,7 @@ When the tenant is activated:
 - Its status becomes `Active`.
 - The suspension timestamp is cleared.
 
-Notice that the reference does not define an activation event.
-
-Therefore, we do not introduce one.
+Because no activation event is defined in this design, we do not introduce one.
 
 ---
 
@@ -562,7 +559,7 @@ BuildFlow.Identity.Domain/
     └── Tenant.cs
 ```
 
-This is the aggregate-oriented organization specified by the reference.
+This is the aggregate-oriented organization for the module.
 
 All files related to the Tenant Aggregate are grouped under the `Tenants` directory.
 
@@ -669,7 +666,7 @@ New-Item -ItemType Directory -Force "src\Modules\Identity\BuildFlow.Identity.Dom
 dotnet build .\BuildFlow-Tutorial.sln
 ```
 
-No package installation or new project creation is required by the implementation specified in Reference 15.
+No package installation or new project creation is required for this implementation.
 
 The implementation consists of the two event files and the Tenant Aggregate Root, after verifying the previous building blocks.
 
@@ -677,33 +674,50 @@ The implementation consists of the two event files and the Tenant Aggregate Root
 
 ## ⚡ Quick Build — For Those in a Hurry
 
-This section provides a concise implementation sequence.
+This section provides a self-contained implementation sequence with full file paths and ready-to-copy code.
 
-**Prerequisite:** Verify that the previous `AggregateRoot<TId>` and `DomainEvent` implementations exist and are complete. Stop if either is missing or incomplete.
+**Prerequisite:** Verify that the previous `AggregateRoot<TId>` and `DomainEvent` implementations exist and are complete in `src/SharedKernel/Domain/`. Stop if either is missing or incomplete.
 
 ### Step 1 — Verify Existing Files
 
-Reuse:
+Confirm and reuse the existing files under `src/Modules/Identity/BuildFlow.Identity.Domain/`:
 
 ```text
-Tenants/TenantId.cs
-Tenants/Enums/TenantStatus.cs
-Tenants/Enums/TenantPlan.cs
+src/Modules/Identity/BuildFlow.Identity.Domain/Tenants/TenantId.cs
+src/Modules/Identity/BuildFlow.Identity.Domain/Tenants/Enums/TenantStatus.cs
+src/Modules/Identity/BuildFlow.Identity.Domain/Tenants/Enums/TenantPlan.cs
 ```
 
 Do not recreate them.
 
 ### Step 2 — Create TenantCreatedEvent.cs
 
+Create file:
+
+```text
+src/Modules/Identity/BuildFlow.Identity.Domain/Tenants/Events/TenantCreatedEvent.cs
+```
+
+Code:
+
 ```csharp
 using BuildFlow.SharedKernel.Domain;
 
 namespace BuildFlow.Identity.Domain.Tenants.Events;
 
+// Raised when a new tenant is created.
 public sealed record TenantCreatedEvent(TenantId TenantId, string Name) : DomainEvent;
 ```
 
 ### Step 3 — Create TenantSuspendedEvent.cs
+
+Create file:
+
+```text
+src/Modules/Identity/BuildFlow.Identity.Domain/Tenants/Events/TenantSuspendedEvent.cs
+```
+
+Code:
 
 ```csharp
 using BuildFlow.SharedKernel.Domain;
@@ -715,7 +729,85 @@ public sealed record TenantSuspendedEvent(TenantId TenantId) : DomainEvent;
 
 ### Step 4 — Create Tenant.cs
 
-Use the complete implementation from Part 2.
+Create file:
+
+```text
+src/Modules/Identity/BuildFlow.Identity.Domain/Tenants/Tenant.cs
+```
+
+Code:
+
+```csharp
+using BuildFlow.Identity.Domain.Tenants.Enums;
+using BuildFlow.Identity.Domain.Tenants.Events;
+using BuildFlow.SharedKernel.Domain;
+using BuildFlow.SharedKernel.Domain.Auditing;
+
+namespace BuildFlow.Identity.Domain.Tenants;
+
+public sealed class Tenant : AggregateRoot<TenantId>, IAuditableEntity, ISoftDelete
+{
+    public string Name { get; private set; } = null!;
+    public string Slug { get; private set; } = null!;
+    public TenantStatus Status { get; private set; }
+    public TenantPlan Plan { get; private set; }
+    public DateTime? SuspendedAtUtc { get; private set; }
+
+    // Audit contract, populated automatically by the data layer.
+    public DateTime CreatedAtUtc { get; set; }
+    public Guid CreatedBy { get; set; }
+    public DateTime? ModifiedAtUtc { get; set; }
+    public Guid? ModifiedBy { get; set; }
+
+    // Soft Delete contract.
+    public bool IsDeleted { get; set; }
+    public DateTime? DeletedAtUtc { get; set; }
+    public Guid? DeletedBy { get; set; }
+
+    // Private constructor for the data layer.
+    private Tenant() { }
+
+    // Factory method: the domain creation entry point.
+    public static Tenant Create(string name, string slug, TenantPlan plan)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(slug);
+
+        var tenant = new Tenant
+        {
+            Id = TenantId.New(),
+            Name = name.Trim(),
+            Slug = slug.Trim().ToLowerInvariant(),
+            Status = TenantStatus.Active,
+            Plan = plan
+        };
+
+        tenant.RaiseDomainEvent(new TenantCreatedEvent(tenant.Id, tenant.Name));
+        return tenant;
+    }
+
+    public void Suspend()
+    {
+        if (Status == TenantStatus.Suspended)
+            return; // idempotent
+
+        Status = TenantStatus.Suspended;
+        SuspendedAtUtc = DateTime.UtcNow;
+        RaiseDomainEvent(new TenantSuspendedEvent(Id));
+    }
+
+    public void Activate()
+    {
+        Status = TenantStatus.Active;
+        SuspendedAtUtc = null;
+    }
+
+    public void UpdatePlan(TenantPlan newPlan)
+    {
+        Plan = newPlan;
+    }
+}
+```
 
 ### Step 5 — Verify the Design
 
@@ -727,6 +819,8 @@ Use the complete implementation from Part 2.
 - Audit and Soft Delete contracts are implemented.
 
 ### Step 6 — Build
+
+Run from the root of `BuildFlow-Tutorial`:
 
 ```powershell
 dotnet build .\BuildFlow-Tutorial.sln
